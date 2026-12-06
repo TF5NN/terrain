@@ -2,13 +2,13 @@
 // Started by background.js; not meant to be used on its own.
 //
 // Messages in:  { id, method, args }   method is 'open' (args: [baseUrl]) or one of the terrain's
-//                                      own: covers, heightAt, horizon, sight, profile
+//                                      own: covers, heightAt, waterAt, horizon, sight, profile
 // Messages out: { id, result } or { id, error }
 
 import { openTerrain } from './horizon.js';
 
 let terrain = null;
-const METHODS = ['covers', 'heightAt', 'horizon', 'sight', 'profile'];
+const METHODS = ['covers', 'heightAt', 'waterAt', 'horizon', 'sight', 'profile'];
 
 /** The typed arrays in a result, to hand over rather than copy. Shared tables are copied. */
 function transferables(value, out = [], seen = new Set()) {
@@ -23,7 +23,7 @@ self.onmessage = async ({ data: { id, method, args } }) => {
     let result;
     if (method === 'open') {
       terrain = await openTerrain(args[0]);
-      result = { manifest: terrain.manifest, hasDetail: terrain.hasDetail };
+      result = { manifest: terrain.manifest, hasDetail: terrain.hasDetail, hasWater: terrain.hasWater };
     } else if (METHODS.includes(method) && terrain) {
       result = await terrain[method](...args);
       // depth.distances is a table shared by every horizon: send a copy, keep the original.

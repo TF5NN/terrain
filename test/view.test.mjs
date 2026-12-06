@@ -123,22 +123,34 @@ test('scenes: the right bands, the skyline on top, nothing missing', async () =>
   }
 });
 
-test('sea: seen from Hatta above Vík, none from Landmannalaugar, and drawn only when asked', async () => {
-  const seaShare = (h, from, to) => { // share of rays from..to degrees that see sea within 30 km
-    const n = h.angles.length, last = DEPTH_DISTANCES.findIndex((d) => d > 30000);
-    let wet = 0, rays = 0;
-    for (let b = from; b <= to; b += h.stepDegrees, rays++) {
-      const a = Math.round(b / h.stepDegrees) % n;
-      for (let k = 0; k < last; k++) if (h.depth.sea[k * n + a] > 200) { wet++; break; }
-    }
-    return wet / rays;
+test('the water map: sea, fjords, lakes and rivers where they are, glaciers as land', async () => {
+  assert(terrain.hasWater);
+  const at = { // known places
+    land: [[63.4407, -19.00788, 'Hatta above Vík'], [64.163, -21.857, 'Viðey'], [64.40, -16.80, 'Vatnajökull, ice']],
+    sea: [[63.375, -19.0, 'off Vík'], [64.36, -21.65, 'Hvalfjörður'], [64.19, -21.80, 'Kollafjörður'], [62.9, -20, 'far out']],
+    lake: [[64.18, -21.15, 'Þingvallavatn'], [64.05, -16.20, 'Jökulsárlón'], [65.60, -17.00, 'Mývatn'], [64.1435, -21.9415, 'Tjörnin']],
   };
+  for (const [kind, places] of Object.entries(at)) for (const [lat, lon, name] of places) assert.equal(await terrain.waterAt(lat, lon), kind, name);
+});
+
+// Share of rays from..to degrees that see water within 30 km.
+const waterShare = (h, from, to) => {
+  const n = h.angles.length, last = DEPTH_DISTANCES.findIndex((d) => d > 30000);
+  let wet = 0, rays = 0;
+  for (let b = from; b <= to; b += h.stepDegrees, rays++) {
+    const a = Math.round(b / h.stepDegrees) % n;
+    for (let k = 0; k < last; k++) if (h.depth.sea[k * n + a] > 200) { wet++; break; }
+  }
+  return wet / rays;
+};
+
+test('water in depth: the sea from Hatta, Þingvallavatn from Þingvellir; drawn only when asked', async () => {
   const vik = await terrain.horizon({ lat: 63.4407, lon: -19.00788, closeDetail: true, depth: true });
   assert.equal(vik.depth.sea.length, vik.depth.edges.length);
-  assert(seaShare(vik, 150, 250) > 0.95, 'the sea to the south');
-  assert(seaShare(vik, 330, 390) < 0.05, 'the land to the north');
-  const inland = await terrain.horizon({ lat: 63.9905, lon: -19.0605, closeDetail: true, depth: true });
-  assert.equal(seaShare(inland, 0, 359.5), 0, 'no sea from Landmannalaugar');
+  assert(waterShare(vik, 150, 250) > 0.95, 'the sea to the south');
+  assert(waterShare(vik, 330, 390) < 0.05, 'the land and ice to the north');
+  const thing = await terrain.horizon({ lat: 64.2559, lon: -21.1295, closeDetail: true, depth: true });
+  assert(waterShare(thing, 170, 210) > 0.8, 'the lake to the south');
   const SEA = 3;
   const off = buildScene(vik, settingsFor('standard', { sea: false }));
   assert(off.ground.every((v, i) => i % 6 !== SEA || v === 0));
@@ -147,6 +159,22 @@ test('sea: seen from Hatta above Vík, none from Landmannalaugar, and drawn only
   assert(on.ground.every((v, i) => i % 6 !== SEA || (v >= 0 && v <= 1)));
   const cardboard = buildScene(vik, settingsFor('quick', { sea: true }));
   assert(cardboard.ground.every((v, i) => i % 6 !== SEA || v === 0), 'a cut-out stays one colour');
+});
+
+test('layers without a water map: open sea from its height, lakes not', async () => {
+  const noWater = async (url) => {
+    const r = await fileFetch(url);
+    if (!String(url).endsWith('manifest.json')) return r;
+    const m = JSON.parse(await r.text()); delete m.water;
+    return new Response(JSON.stringify(m));
+  };
+  const old = await openTerrain(base.href, { fetch: noWater });
+  assert.equal(old.hasWater, false);
+  assert.equal(await old.waterAt(64.18, -21.15), null);
+  const vik = await old.horizon({ lat: 63.4407, lon: -19.00788, closeDetail: true, depth: true });
+  assert(waterShare(vik, 150, 250) > 0.95, 'the sea to the south');
+  const thing = await old.horizon({ lat: 64.2559, lon: -21.1295, closeDetail: true, depth: true });
+  assert(waterShare(thing, 170, 210) < 0.05, 'Þingvallavatn is 100 m up: not found by height');
 });
 
 test('a horizon without depth can still be drawn as cardboard', async () => {

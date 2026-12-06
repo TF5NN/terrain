@@ -81,5 +81,43 @@
    "holesFile": "detail/holes.bin",
    "heights": "metres above mean sea level to the nearest metre, cell for cell as in the ArcticDEM 10 m mosaic (not the highest ground per cell); 0 = sea level or below; 65535 = no data; a tile in neither list is all sea"
   }
+ },
+ "water": {
+  "values": {
+   "0": "land",
+   "1": "sea",
+   "2": "lake",
+   "3": "river"
+  },
+  "taken": "at the centre of each cell",
+  "source": "IS 50V strandlína and vatnafar (glaciers left out), Náttúrufræðistofnun, CC BY 4.0",
+  "version": "IS 50V, útgáfa 23.11.2026",
+  "layers": {
+   "near": {
+    "cellMetres": 40,
+    "cellsPerTile": 100,
+    "tileCols": 150,
+    "tileRows": 125,
+    "tiles": "water/near-tiles.bin.gz",
+    "tileCount": 5107,
+    "totalBytes": 977671
+   },
+   "fine": {
+    "cellMetres": 100,
+    "cellsPerTile": 100,
+    "tileCols": 60,
+    "tileRows": 50,
+    "tiles": "water/fine-tiles.bin.gz",
+    "tileCount": 1151,
+    "totalBytes": 276748
+   },
+   "medium": {
+    "cellMetres": 250,
+    "cols": 2400,
+    "rows": 2000,
+    "file": "water/medium.bin.gz",
+    "totalBytes": 77414
+   }
+  }
  }
 }

@@ -28,8 +28,8 @@ function startWorker() {
 
 /**
  * @param {string} baseUrl  where manifest.json lives, ending in a slash
- * @returns the terrain functions covers, heightAt, horizon, sight and profile, each returning a
- *   Promise, plus manifest, hasDetail and background
+ * @returns the terrain functions covers, heightAt, waterAt, horizon, sight and profile, each returning
+ *   a Promise, plus manifest, hasDetail, hasWater and background
  */
 export async function openTerrainInBackground(baseUrl) {
   const base = new URL(baseUrl, globalThis.location?.href).href;
@@ -67,14 +67,14 @@ export async function openTerrainInBackground(baseUrl) {
     return onPage(base);
   }
   const api = { ...opened, background: true, close: () => worker.terminate() };
-  for (const m of ['covers', 'heightAt', 'horizon', 'sight', 'profile']) api[m] = (...args) => call(m, ...args);
+  for (const m of ['covers', 'heightAt', 'waterAt', 'horizon', 'sight', 'profile']) api[m] = (...args) => call(m, ...args);
   return api;
 }
 
 async function onPage(base) {
   const t = await openTerrain(base);
   return {
-    manifest: t.manifest, hasDetail: t.hasDetail, background: false, close() {},
-    covers: t.covers, heightAt: t.heightAt, horizon: t.horizon, sight: t.sight, profile: t.profile,
+    manifest: t.manifest, hasDetail: t.hasDetail, hasWater: t.hasWater, background: false, close() {},
+    covers: t.covers, heightAt: t.heightAt, waterAt: t.waterAt, horizon: t.horizon, sight: t.sight, profile: t.profile,
   };
 }

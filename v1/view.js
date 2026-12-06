@@ -42,15 +42,15 @@ export const SETTINGS = {
   ridges: { part: 2, choices: [false, true], about: 'lines along ridges in front of the skyline' },
   lineWidth: { part: 2, about: 'skyline width, CSS pixels' },
   ridgeWidth: { part: 2, about: 'ridge line width, CSS pixels' },
-  sea: { part: 2, choices: [false, true], about: "for styles 'layers' and 'shaded': sea in its own colour" },
+  sea: { part: 2, choices: [false, true], about: "for styles 'layers' and 'shaded': water (sea, lakes, rivers) in its own colour" },
   hazeKm: { part: 2, about: "for style 'shaded': the distance, in km, at which ground is halfway from the near colour to the far one" },
   ridgeFade: { part: 2, about: 'how much far ridge lines fade into the haze: 0 none (as black as the skyline), 1 fully' },
   palette: { part: 3, about: "'light', 'dark' or an object of colours (see PALETTES)" },
   pixelRatio: { part: 3, about: 'canvas pixels per CSS pixel; null follows the screen, at most 2' },
 };
 
-/** Colours. near and far are the ground's nearest and farthest shades; sea is near sea, which
- * fades to far like the ground; ground is the cardboard; line is the skyline and the ridges. */
+/** Colours. near and far are the ground's nearest and farthest shades; sea is near water (sea,
+ * lakes, rivers), which fades to far like the ground; ground is the cardboard; line is the skyline and the ridges. */
 export const PALETTES = {
   light: { ground: '#6b7a5a', near: '#3b4732', far: '#a9b9c6', sea: '#35566f', line: '#1d2419' },
   dark: { ground: '#2c3427', near: '#1a2016', far: '#55636e', sea: '#172836', line: '#c9d3c2' },
