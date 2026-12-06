@@ -286,6 +286,11 @@ const parseColour = (c) => {
   throw new Error(`Colour '${c}': give #rgb, #rrggbb or rgb()`);
 };
 const paletteOf = (p) => (typeof p === 'string' ? PALETTES[p] ?? PALETTES.light : { ...PALETTES.light, ...p });
+const colours = new Map(); // colour text -> Float32Array, parsed once
+const colourOf = (c) => {
+  if (!colours.has(c)) colours.set(c, Float32Array.from(parseColour(c)));
+  return colours.get(c);
+};
 
 const PROJECT_GLSL = `
 uniform float uYaw, uPitch, uScale;
@@ -355,7 +360,10 @@ export function createView(canvas, options = {}) {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    const at = (name) => gl.getAttribLocation(p, name), un = (name) => gl.getUniformLocation(p, name);
+    // Looked up once and kept: a frame should do no lookups by name and make no garbage.
+    const attribs = new Map(), uniforms = new Map();
+    const at = (name) => { if (!attribs.has(name)) attribs.set(name, gl.getAttribLocation(p, name)); return attribs.get(name); };
+    const un = (name) => { if (!uniforms.has(name)) uniforms.set(name, gl.getUniformLocation(p, name)); return uniforms.get(name); };
     return { p, at, un };
   }
   function setUp() {
@@ -401,21 +409,21 @@ export function createView(canvas, options = {}) {
     };
     const g = programs.ground;
     common(g);
-    gl.uniform3fv(g.un('uNear'), parseColour(cardboard ? pal.ground : pal.near));
-    gl.uniform3fv(g.un('uFar'), parseColour(cardboard ? pal.ground : pal.far));
+    gl.uniform3fv(g.un('uNear'), colourOf(cardboard ? pal.ground : pal.near));
+    gl.uniform3fv(g.un('uFar'), colourOf(cardboard ? pal.ground : pal.far));
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.ground);
-    const used = [attrib(g, 'aPos', 2, FLOATS_GROUND, 0), attrib(g, 'aShade', 1, FLOATS_GROUND, 2), attrib(g, 'aCentre', 2, FLOATS_GROUND, 3)];
+    const a1 = attrib(g, 'aPos', 2, FLOATS_GROUND, 0), a2 = attrib(g, 'aShade', 1, FLOATS_GROUND, 2), a3 = attrib(g, 'aCentre', 2, FLOATS_GROUND, 3);
     gl.drawArrays(gl.TRIANGLES, 0, counts.ground);
-    used.forEach((loc) => gl.disableVertexAttribArray(loc));
+    gl.disableVertexAttribArray(a1); gl.disableVertexAttribArray(a2); gl.disableVertexAttribArray(a3);
     if (counts.lines) {
       const l = programs.lines;
       common(l);
-      gl.uniform3fv(l.un('uLine'), parseColour(pal.line));
-      gl.uniform3fv(l.un('uFar'), parseColour(pal.far));
+      gl.uniform3fv(l.un('uLine'), colourOf(pal.line));
+      gl.uniform3fv(l.un('uFar'), colourOf(pal.far));
       gl.bindBuffer(gl.ARRAY_BUFFER, buffers.lines);
-      const used2 = [attrib(l, 'aSeg', 4, FLOATS_LINE, 0), attrib(l, 'aInfo', 4, FLOATS_LINE, 4)];
+      const b1 = attrib(l, 'aSeg', 4, FLOATS_LINE, 0), b2 = attrib(l, 'aInfo', 4, FLOATS_LINE, 4);
       gl.drawArrays(gl.TRIANGLES, 0, counts.lines);
-      used2.forEach((loc) => gl.disableVertexAttribArray(loc));
+      gl.disableVertexAttribArray(b1); gl.disableVertexAttribArray(b2);
     }
   }
 
@@ -434,7 +442,7 @@ export function createView(canvas, options = {}) {
       const e = (i) => (k >= N - 1 || !depth ? h.angles[i] : depth.edges[k * count + i]);
       return Math.max(-89, e(a) * (1 - t) + e(b) * t);
     };
-    const near = parseColour(cardboard ? pal.ground : pal.near), far = parseColour(cardboard ? pal.ground : pal.far);
+    const near = colourOf(cardboard ? pal.ground : pal.near), far = colourOf(cardboard ? pal.ground : pal.far);
     const colour = (t) => `rgb(${near.map((v, i) => Math.round((v + (far[i] - v) * t) * 255)).join(',')})`;
     const span = Math.min(180, camera.fieldDegrees * 1.2), every = Math.max(step, span / 240);
     // Small four-cornered pieces, as the apps drew it: a piece partly behind the viewer is simply
@@ -459,7 +467,7 @@ export function createView(canvas, options = {}) {
     }
     // Lines: the skyline and ridges, straight from the scene, grouped by width and shade so that
     // each group is one stroke. Pieces off the screen or behind the viewer are left out.
-    const line = parseColour(pal.line), haze = parseColour(pal.far), groups = new Map(), L = scene.lines;
+    const line = colourOf(pal.line), haze = colourOf(pal.far), groups = new Map(), L = scene.lines;
     for (let i = 0; i < L.length; i += 6 * FLOATS_LINE) {
       const a = project(camera, f, L[i], L[i + 1]), b = project(camera, f, L[i + 2], L[i + 3]);
       if (!a || !b || (Math.max(a[0], b[0]) < 0 || Math.min(a[0], b[0]) > f.width || Math.max(a[1], b[1]) < 0 || Math.min(a[1], b[1]) > f.height)) continue;
@@ -479,6 +487,9 @@ export function createView(canvas, options = {}) {
   }
 
   function draw() {
+    // Drawing now makes a frame already booked for later needless: cancel it, or a caller that
+    // draws every frame itself (an animation) would have each frame drawn twice.
+    if (pending) cancelAnimationFrame(pending);
     pending = 0;
     const t0 = performance.now();
     const ratio = size();

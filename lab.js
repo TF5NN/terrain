@@ -155,7 +155,11 @@ function showReadout() {
   if (calcInfo) lines.push(`<b>1 · Calculation</b> ${fmt(calcInfo.ms)} ms · ${fmt(calcInfo.kb)} KB in ${calcInfo.requests} requests · ${terrain.background ? 'in a worker' : '<span class="bad">on the page (no worker)</span>'} · ground ${fmt(calcInfo.ground)} m`);
   if (s) lines.push(`<b>2 · Scene</b> ${s.style}, ${s.bands} band${s.bands > 1 ? 's' : ''}${s.ridgeSegments ? `, ${fmt(s.ridgeSegments)} ridge pieces` : ''} · ${fmt(s.triangles / 1000)}k triangles · ${fmt(s.bytes / 1048576, 1)} MB · built in ${fmt(s.buildMs)} ms`);
   lines.push('<span id="frameLine"></span>');
-  if (spinInfo) lines.push(`<b>Spin test</b> ${fmt(spinInfo.fps)} fps · <span class="${spinInfo.late ? 'bad' : ''}">${spinInfo.late} late</span> of ${spinInfo.frames} frames · worst gap ${fmt(spinInfo.worst, 1)} ms (screen refresh ${fmt(spinInfo.median, 1)} ms)`);
+  if (spinInfo) {
+    lines.push(`<b>Spin test</b> ${fmt(spinInfo.fps)} fps · <span class="${spinInfo.late ? 'bad' : ''}">${spinInfo.late} late</span> of ${spinInfo.frames} frames · worst gap ${fmt(spinInfo.worst, 1)} ms (screen refresh ${fmt(spinInfo.median, 1)} ms)`);
+    lines.push(`<b>Code per frame</b> ${fmt(spinInfo.workAvg, 1)} ms on average, ${fmt(spinInfo.workMax, 1)} ms at most`);
+    if (spinInfo.lateList.length) lines.push(`<b>Late frames</b> ${spinInfo.lateList.join(' · ')}`);
+  }
   if ('PerformanceObserver' in window && PerformanceObserver.supportedEntryTypes?.includes('longtask')) lines.push(`<b>Page held up</b> <span class="${longTasks ? 'bad' : ''}">${longTasks}</span> time${longTasks === 1 ? '' : 's'} over 50 ms since the last calculation began`);
   readout.innerHTML = lines.join('<br>');
   showFrame();
@@ -220,18 +224,33 @@ stage.addEventListener('keydown', (e) => {
 
 // The spin test: one turn in 4 seconds, drawing in step with the screen, timing every gap.
 $('spin').addEventListener('click', () => {
-  const start = view.camera.yaw, gaps = [];
+  const button = $('spin');
+  if (button.disabled) return;
+  button.disabled = true;
+  // Each gap is the time between two frames on the screen; work is how long this page's own code
+  // (the terrain and the marks on top) took in that frame. A late frame with little work means
+  // the browser or phone paused for something else; with much work, it was this code.
+  const start = view.camera.yaw, gaps = [], work = [], at = [];
   let first = 0, last = 0;
   const tick = (now) => {
     if (!first) first = last = now;
-    else { gaps.push(now - last); last = now; }
+    else { gaps.push(now - last); at.push((now - first) / 1000); last = now; }
     const t = Math.min(1, (now - first) / 4000);
+    const t0 = performance.now();
     view.setCamera({ yaw: start + 360 * t });
     view.draw();
+    if (first !== now) work.push(performance.now() - t0);
     if (t < 1) requestAnimationFrame(tick);
     else {
       const sorted = [...gaps].sort((a, b) => a - b), median = sorted[Math.floor(sorted.length / 2)];
-      spinInfo = { frames: gaps.length, median, worst: sorted[sorted.length - 1], late: gaps.filter((g) => g > median * 1.5).length, fps: 1000 / (gaps.reduce((s, g) => s + g, 0) / gaps.length) };
+      const late = gaps.map((g, i) => ({ g, i })).filter(({ g }) => g > median * 1.5);
+      spinInfo = {
+        frames: gaps.length, median, worst: sorted[sorted.length - 1], late: late.length,
+        fps: 1000 / (gaps.reduce((s2, g) => s2 + g, 0) / gaps.length),
+        workAvg: work.reduce((s2, w) => s2 + w, 0) / work.length, workMax: Math.max(...work),
+        lateList: late.slice(0, 5).map(({ g, i }) => `${fmt(g)} ms at ${fmt(at[i], 1)} s (code ${fmt(work[i], 1)} ms)`),
+      };
+      button.disabled = false;
       showReadout();
     }
   };
