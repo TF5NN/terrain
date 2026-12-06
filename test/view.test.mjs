@@ -115,12 +115,38 @@ test('scenes: the right bands, the skyline on top, nothing missing', async () =>
     assert(!s.ground.some(Number.isNaN) && !s.lines.some(Number.isNaN), 'no NaN');
     // The top of the ground on each ray is the skyline, whatever the style.
     const top = new Float32Array(n).fill(-90);
-    for (let i = 0; i < s.ground.length; i += 5) {
+    for (let i = 0; i < s.ground.length; i += 6) { // az, el, shade, sea, centre az, centre el
       const ray = Math.round(s.ground[i] / h.stepDegrees) % n;
       top[ray] = Math.max(top[ray], s.ground[i + 1]);
     }
     for (let a = 0; a < n; a++) assert(Math.abs(top[a] - h.angles[a]) < 1e-3, `${s.style}: ray ${a} tops at ${top[a]}, skyline ${h.angles[a]}`);
   }
+});
+
+test('sea: seen from Hatta above Vík, none from Landmannalaugar, and drawn only when asked', async () => {
+  const seaShare = (h, from, to) => { // share of rays from..to degrees that see sea within 30 km
+    const n = h.angles.length, last = DEPTH_DISTANCES.findIndex((d) => d > 30000);
+    let wet = 0, rays = 0;
+    for (let b = from; b <= to; b += h.stepDegrees, rays++) {
+      const a = Math.round(b / h.stepDegrees) % n;
+      for (let k = 0; k < last; k++) if (h.depth.sea[k * n + a] > 200) { wet++; break; }
+    }
+    return wet / rays;
+  };
+  const vik = await terrain.horizon({ lat: 63.4407, lon: -19.00788, closeDetail: true, depth: true });
+  assert.equal(vik.depth.sea.length, vik.depth.edges.length);
+  assert(seaShare(vik, 150, 250) > 0.95, 'the sea to the south');
+  assert(seaShare(vik, 330, 390) < 0.05, 'the land to the north');
+  const inland = await terrain.horizon({ lat: 63.9905, lon: -19.0605, closeDetail: true, depth: true });
+  assert.equal(seaShare(inland, 0, 359.5), 0, 'no sea from Landmannalaugar');
+  const SEA = 3;
+  const off = buildScene(vik, settingsFor('standard', { sea: false }));
+  assert(off.ground.every((v, i) => i % 6 !== SEA || v === 0));
+  const on = buildScene(vik, settingsFor('standard', { sea: true }));
+  assert(on.ground.some((v, i) => i % 6 === SEA && v > 0.9));
+  assert(on.ground.every((v, i) => i % 6 !== SEA || (v >= 0 && v <= 1)));
+  const cardboard = buildScene(vik, settingsFor('quick', { sea: true }));
+  assert(cardboard.ground.every((v, i) => i % 6 !== SEA || v === 0), 'a cut-out stays one colour');
 });
 
 test('a horizon without depth can still be drawn as cardboard', async () => {

@@ -93,6 +93,9 @@ export const FAR_DETAIL = Object.keys(FAR_ZONES);
 // depth: the highest ground nearer than each of these distances, on every bearing. 64 steps from
 // 10 m to 100 km, each about 16% further than the last. Everything view.js draws is built from it.
 const DEPTH_STEPS = 64;
+// Ground lower than this, in metres, counts as sea in depth.sea. Every layer stores sea as 0 and
+// land rounded up to at least one height step, so only blending near a coast comes in between.
+const SEA_LEVEL = 0.5;
 /** The distances, in metres, that a horizon's depth.edges are given for. */
 export const DEPTH_DISTANCES = Float32Array.from({ length: DEPTH_STEPS }, (_, k) => 10 * 10 ** ((4 * k) / (DEPTH_STEPS - 1)));
 const CHUNK_SAMPLES = 150000; // rays are worked through in groups of about this many samples
@@ -259,7 +262,9 @@ export async function openTerrain(baseUrl, options = {}) {
    *   from 2 km out is read, for drawing (see FAR_ZONES above and README.md).
    *   depth: also return depth.edges, the highest ground nearer than each of DEPTH_DISTANCES on
    *   every bearing: edges[k * angles.length + i] is in degrees, -90 where there is none. What
-   *   view.js draws the ground in front of the skyline from.
+   *   view.js draws the ground in front of the skyline from. With it comes depth.sea: for each of
+   *   those steps, how much of the ground that comes into view in it (from the distance before up
+   *   to this one, measured in degrees of the view) is sea, 0 to 255.
    * @returns angles[i] is the terrain's elevation angle, in degrees, on true bearing i * stepDegrees
    */
   async function horizon({ lat, lon, antennaMetres = 2, stepDegrees = 0.5, closeDetail = false, farDetail = 'standard', depth = false }) {
@@ -286,6 +291,15 @@ export async function openTerrain(baseUrl, options = {}) {
     // With depth: the running highest angle is written down as each ray passes each distance.
     const edges = depth ? new Float32Array(DEPTH_STEPS * count).fill(-90) : null;
     const passed = depth ? new Uint8Array(count) : null; // how many of DEPTH_DISTANCES each ray is past
+    // How many degrees of newly seen ground each ray has met since the last of DEPTH_DISTANCES, and
+    // how many of them were sea. Sea reads 0 in every layer; blending near a coast lifts it a little.
+    const sea = depth ? new Uint8Array(DEPTH_STEPS * count) : null;
+    const seen = depth ? new Float32Array(count) : null, wet = depth ? new Float32Array(count) : null;
+    const note = (a) => {
+      sea[passed[a] * count + a] = seen[a] > 0 ? Math.round((255 * wet[a]) / seen[a]) : 0;
+      edges[passed[a]++ * count + a] = angles[a];
+      seen[a] = 0; wet[a] = 0;
+    };
     const knots = Math.round(ZONES[ZONES.length - 1].to / KNOT) + 1;
     // Exact grid positions along every ray, every 5 km.
     const kx = new Float64Array(count * knots), ky = new Float64Array(count * knots);
@@ -321,23 +335,24 @@ export async function openTerrain(baseUrl, options = {}) {
         } else heights = await (zone.layer === 'near' || zone.blend ? sampleBlended : sample)(zone.layer, xs, ys);
         for (let r = 0; r < rays; r++) {
           const a = first + r;
-          let best = angles[a];
           for (let s = 0; s < steps; s++) {
-            const d = zone.from + s * zone.every;
-            if (edges) while (passed[a] < DEPTH_STEPS && DEPTH_DISTANCES[passed[a]] <= d) edges[passed[a]++ * count + a] = best;
-            const rise = heights[r * steps + s] - eye - (d * d) / (2 * REFRACTION_K * EARTH_RADIUS);
+            const d = zone.from + s * zone.every, h = heights[r * steps + s];
+            if (edges) while (passed[a] < DEPTH_STEPS && DEPTH_DISTANCES[passed[a]] <= d) note(a);
+            const rise = h - eye - (d * d) / (2 * REFRACTION_K * EARTH_RADIUS);
             const angle = Math.atan2(rise, d) / DEG;
-            if (angle > best) best = angle;
+            if (angle > angles[a]) {
+              if (edges) { const gain = angle - angles[a]; seen[a] += gain; if (h < SEA_LEVEL) wet[a] += gain; }
+              angles[a] = angle;
+            }
           }
-          angles[a] = best;
         }
       }
     }
-    if (edges) for (let a = 0; a < count; a++) while (passed[a] < DEPTH_STEPS) edges[passed[a]++ * count + a] = angles[a];
+    if (edges) for (let a = 0; a < count; a++) while (passed[a] < DEPTH_STEPS) note(a);
     return {
       angles, stepDegrees, groundMetres: ground, eyeMetres: eye,
       closeDetail: !Number.isNaN(own), nearestMetres: Number.isNaN(own) ? NEAREST : CLOSE_NEAREST, farDetail,
-      ...(edges && { depth: { distances: DEPTH_DISTANCES, edges } }),
+      ...(edges && { depth: { distances: DEPTH_DISTANCES, edges, sea } }),
       bytesFetched: stats.bytes - before.bytes, requests: stats.requests - before.requests,
     };
   }

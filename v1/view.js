@@ -42,22 +42,23 @@ export const SETTINGS = {
   ridges: { part: 2, choices: [false, true], about: 'lines along ridges in front of the skyline' },
   lineWidth: { part: 2, about: 'skyline width, CSS pixels' },
   ridgeWidth: { part: 2, about: 'ridge line width, CSS pixels' },
+  sea: { part: 2, choices: [false, true], about: "for styles 'layers' and 'shaded': sea in its own colour" },
   hazeKm: { part: 2, about: "for style 'shaded': the distance, in km, at which ground is halfway from the near colour to the far one" },
   ridgeFade: { part: 2, about: 'how much far ridge lines fade into the haze: 0 none (as black as the skyline), 1 fully' },
   palette: { part: 3, about: "'light', 'dark' or an object of colours (see PALETTES)" },
   pixelRatio: { part: 3, about: 'canvas pixels per CSS pixel; null follows the screen, at most 2' },
 };
 
-/** Colours. near and far are the ground's nearest and farthest shades; ground is the cardboard;
- * line is the skyline and the ridges. */
+/** Colours. near and far are the ground's nearest and farthest shades; sea is near sea, which
+ * fades to far like the ground; ground is the cardboard; line is the skyline and the ridges. */
 export const PALETTES = {
-  light: { ground: '#6b7a5a', near: '#3b4732', far: '#a9b9c6', line: '#1d2419' },
-  dark: { ground: '#2c3427', near: '#1a2016', far: '#55636e', line: '#c9d3c2' },
+  light: { ground: '#6b7a5a', near: '#3b4732', far: '#a9b9c6', sea: '#35566f', line: '#1d2419' },
+  dark: { ground: '#2c3427', near: '#1a2016', far: '#55636e', sea: '#172836', line: '#c9d3c2' },
 };
 
 const BASE = {
   rayStep: 0.5, closeDetail: true, farDetail: 'smooth', antennaMetres: 2,
-  style: 'shaded', layers: [2000, 15000], shades: 32, hazeKm: 5, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
+  style: 'shaded', layers: [2000, 15000], shades: 32, sea: false, hazeKm: 5, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
   palette: 'light', pixelRatio: null,
 };
 
@@ -128,7 +129,7 @@ export function unproject(camera, f, px, py) {
 
 // ---- The scene ----
 
-const FLOATS_GROUND = 5; // az, el, shade, centre az, centre el
+const FLOATS_GROUND = 6; // az, el, shade, sea, centre az, centre el
 const FLOATS_LINE = 8; // az A, el A, az B, el B, end, side, shade, width
 const TALL = 3; // degrees: taller pieces of ground are cut up, so they follow the projection's curve
 
@@ -152,6 +153,15 @@ export function buildScene(horizon, settings) {
   const depth = horizon.depth, D = depth?.distances ?? DEPTH_DISTANCES, N = D.length;
   const edge = (k, a) => (k >= N - 1 || !depth ? horizon.angles[a] : depth.edges[k * count + a]);
   const style = depth ? s.style : 'cardboard';
+  // How much of the ground seen in steps (from, to] of ray a is sea, 0 to 1, by the degrees it fills.
+  const wet = s.sea && style !== 'cardboard' && depth?.sea ? (from, to, a) => {
+    let all = 0, sea = 0;
+    for (let k = from + 1; k <= to; k++) {
+      const gain = edge(k, a) - (k > 0 ? edge(k - 1, a) : -90);
+      if (gain > 0) { all += gain; sea += (gain * depth.sea[k * count + a]) / 255; }
+    }
+    return all > 0 ? sea / all : 0;
+  } : () => 0;
 
   // Which edges bound the bands, nearest first; the last is always the skyline. Each band has
   // the shade of its near and far edge, 0 near to 1 far.
@@ -173,29 +183,29 @@ export function buildScene(horizon, settings) {
   // Ground: between ray a and a+1, each band runs from the band below's edge up to its own. Where
   // both are equal no ground of that band shows, and nothing is drawn.
   const ground = [];
-  const quad = (az0, az1, b0, t0, b1, t1, sb, st) => {
+  const quad = (az0, az1, b0, t0, b1, t1, sb, st, w0, w1) => {
     const rows = Math.max(1, Math.ceil(Math.max(t0 - b0, t1 - b1) / TALL));
     const cAz = (az0 + az1) / 2;
     for (let r = 0; r < rows; r++) {
       const f0 = r / rows, f1 = (r + 1) / rows;
       const p = [
-        [az0, b0 + (t0 - b0) * f0, sb + (st - sb) * f0], [az1, b1 + (t1 - b1) * f0, sb + (st - sb) * f0],
-        [az1, b1 + (t1 - b1) * f1, sb + (st - sb) * f1], [az0, b0 + (t0 - b0) * f1, sb + (st - sb) * f1],
+        [az0, b0 + (t0 - b0) * f0, sb + (st - sb) * f0, w0], [az1, b1 + (t1 - b1) * f0, sb + (st - sb) * f0, w1],
+        [az1, b1 + (t1 - b1) * f1, sb + (st - sb) * f1, w1], [az0, b0 + (t0 - b0) * f1, sb + (st - sb) * f1, w0],
       ];
       // Each small piece carries its own centre: the shader drops a piece whose centre is behind
       // the viewer. A shared centre for a tall column would let the piece right behind through,
       // and the projection stretches that one across the whole screen.
       const cEl = (p[0][1] + p[1][1] + p[2][1] + p[3][1]) / 4;
-      for (const i of [0, 1, 2, 0, 2, 3]) ground.push(p[i][0], p[i][1], p[i][2], cAz, cEl);
+      for (const i of [0, 1, 2, 0, 2, 3]) ground.push(p[i][0], p[i][1], p[i][2], p[i][3], cAz, cEl);
     }
   };
   for (let a = 0; a < count; a++) {
     const b = (a + 1) % count, az0 = a * step, az1 = (a + 1) * step;
-    let lo0 = -90, lo1 = -90;
+    let lo0 = -90, lo1 = -90, below = -1;
     for (const band of bands) {
       const hi0 = Math.max(lo0, edge(band.k, a)), hi1 = Math.max(lo1, edge(band.k, b));
-      if (hi0 > lo0 + 1e-4 || hi1 > lo1 + 1e-4) quad(az0, az1, lo0, hi0, lo1, hi1, band.near, band.far);
-      lo0 = hi0; lo1 = hi1;
+      if (hi0 > lo0 + 1e-4 || hi1 > lo1 + 1e-4) quad(az0, az1, lo0, hi0, lo1, hi1, band.near, band.far, wet(below, band.k, a), wet(below, band.k, b));
+      lo0 = hi0; lo1 = hi1; below = band.k;
     }
   }
 
@@ -310,16 +320,16 @@ const vec4 GONE = vec4(0.0, 0.0, -2.0, 1.0); // outside the clip volume: the who
 // Every corner of a piece carries the piece's centre; a piece whose centre is far behind the viewer
 // is dropped whole, so that nothing stretches across the screen from behind.
 const GROUND_VS = `precision highp float;${PROJECT_GLSL}
-attribute vec2 aPos; attribute float aShade; attribute vec2 aCentre;
-varying float vShade;
+attribute vec2 aPos; attribute float aShade; attribute float aSea; attribute vec2 aCentre;
+varying float vShade; varying float vSea;
 void main() {
-  vShade = aShade;
+  vShade = aShade; vSea = aSea;
   if (dir(aCentre).z < -0.8) { gl_Position = GONE; return; }
   gl_Position = vec4(proj(dir(aPos)) / (uSize * 0.5), 0.0, 1.0);
 }`;
 const GROUND_FS = `precision mediump float;
-uniform vec3 uNear, uFar; varying float vShade;
-void main() { gl_FragColor = vec4(mix(uNear, uFar, vShade), 1.0); }`;
+uniform vec3 uNear, uFar, uSea; varying float vShade; varying float vSea;
+void main() { gl_FragColor = vec4(mix(mix(uNear, uSea, vSea), uFar, vShade), 1.0); }`;
 const LINE_VS = `precision highp float;${PROJECT_GLSL}
 attribute vec4 aSeg; attribute vec4 aInfo; // end, side, shade, width
 varying float vShade;
@@ -415,10 +425,12 @@ export function createView(canvas, options = {}) {
     common(g);
     gl.uniform3fv(g.un('uNear'), colourOf(cardboard ? pal.ground : pal.near));
     gl.uniform3fv(g.un('uFar'), colourOf(cardboard ? pal.ground : pal.far));
+    gl.uniform3fv(g.un('uSea'), colourOf(pal.sea ?? PALETTES.light.sea));
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.ground);
-    const a1 = attrib(g, 'aPos', 2, FLOATS_GROUND, 0), a2 = attrib(g, 'aShade', 1, FLOATS_GROUND, 2), a3 = attrib(g, 'aCentre', 2, FLOATS_GROUND, 3);
+    const a1 = attrib(g, 'aPos', 2, FLOATS_GROUND, 0), a2 = attrib(g, 'aShade', 1, FLOATS_GROUND, 2);
+    const a3 = attrib(g, 'aSea', 1, FLOATS_GROUND, 3), a4 = attrib(g, 'aCentre', 2, FLOATS_GROUND, 4);
     gl.drawArrays(gl.TRIANGLES, 0, counts.ground);
-    gl.disableVertexAttribArray(a1); gl.disableVertexAttribArray(a2); gl.disableVertexAttribArray(a3);
+    gl.disableVertexAttribArray(a1); gl.disableVertexAttribArray(a2); gl.disableVertexAttribArray(a3); gl.disableVertexAttribArray(a4);
     if (counts.lines) {
       const l = programs.lines;
       common(l);
