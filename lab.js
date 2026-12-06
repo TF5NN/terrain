@@ -279,6 +279,7 @@ function syncControls() {
   const style = state.settings.style;
   fields.find((f) => f.dataset.key === 'layers').closest('label').style.opacity = style === 'layers' ? 1 : 0.45;
   fields.find((f) => f.dataset.key === 'shades').closest('label').style.opacity = style === 'shaded' ? 1 : 0.45;
+  fields.find((f) => f.dataset.key === 'hazeKm').closest('label').style.opacity = style === 'shaded' ? 1 : 0.45;
 }
 for (const el of fields) {
   el.addEventListener('change', () => {

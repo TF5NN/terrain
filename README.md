@@ -152,20 +152,31 @@ The work is in three parts, so that turning the view never stutters:
 **Settings** (`SETTINGS` in `view.js` lists them all, with what each redoes):
 `style` (`cardboard`, `layers`, `shaded`), `layers` (where one cut-out ends and
 the next begins, default 2 km and 15 km), `shades` (steps of distance for
-`shaded`), `skyline` and `ridges` (lines, on or off, and their widths),
+`shaded`), `hazeKm` (how quickly the shading fades), `skyline` and `ridges` (lines, on or off, and their widths; `ridgeFade` lets far
+ridges fade into the haze),
 `rayStep`, `farDetail`, `closeDetail`, `antennaMetres`, `palette` (`light`,
 `dark` or your own colours) and `pixelRatio` (canvas pixels per CSS pixel;
 by default the screen's, at most 2). The field of view is part of the camera,
 so an app can set it from the screen's size and the way the phone is held, and
 change it to zoom.
 
-**Presets** are first guesses, to be settled on real phones with the lab page:
+**Presets**, settled with the lab page on a phone (more testing may still move them):
 
 | Preset | Look | Calculation |
 |---|---|---|
-| `quick` | one cut-out, no line: what the apps draw today | rays every 0.5°, `farDetail: 'standard'` |
-| `standard` | three cut-outs (nearer than 2 km, 2–15 km, beyond), skyline line | rays every 0.5°, `farDetail: 'smooth'` |
-| `detailed` | 32 shades of distance, skyline and ridge lines | rays every 0.25°, `farDetail: 'fine'` |
+| `quick` | one cut-out, no line: what the apps drew before | rays every 0.5°, `farDetail: 'standard'` |
+| `standard` (the default) | ground shaded by distance in 32 steps, skyline and ridge lines | rays every 0.5°, `farDetail: 'smooth'` |
+| `detailed` | the same in 63 steps | rays every 0.25°, `farDetail: 'fine'` |
+
+The `layers` style (a few flat cut-outs by distance) stays available as a
+setting. In the shaded style, `hazeKm` (default 5) is the distance at which
+ground is halfway from the near colour to the far one: a quarter of the way at
+a third of that distance, three quarters at three times it. So near hills
+stay dark and only far mountains go pale.
+
+On a mid-range Android phone the `standard` preset drew a frame in about
+0.6 ms, and the lab's spin test (one full turn in four seconds) ran at the
+screen's 60 frames a second, mostly with no late frame and at times one.
 
 All three ask for `closeDetail`.
 

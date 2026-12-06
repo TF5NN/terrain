@@ -78,7 +78,8 @@ test('redo says which part of the work a change needs', () => {
   const s = settingsFor('standard');
   assert.equal(redo(s, { ...s }), 0);
   assert.equal(redo(s, { ...s, palette: 'dark' }), 3);
-  assert.equal(redo(s, { ...s, style: 'shaded' }), 2);
+  assert.equal(redo(s, { ...s, style: 'layers' }), 2);
+  assert.equal(redo(s, { ...s, hazeKm: 10 }), 2);
   assert.equal(redo(s, { ...s, layers: [3000] }), 2);
   assert.equal(redo(s, { ...s, farDetail: 'fine', palette: 'dark' }), 1);
 });
@@ -102,10 +103,10 @@ test('scenes: the right bands, the skyline on top, nothing missing', async () =>
   const cardboard = buildScene(h, settingsFor('quick'));
   assert.equal(cardboard.bands, 1);
   assert.equal(cardboard.lines.length, 0);
-  const layers = buildScene(h, settingsFor('standard', { ridges: false }));
+  const layers = buildScene(h, settingsFor('standard', { style: 'layers', ridges: false }));
   assert.equal(layers.bands, 3);
   assert.equal(layers.lines.length, n * 6 * 8); // the skyline: one piece a ray, two triangles each
-  const ridged = buildScene(h, settingsFor('standard'));
+  const ridged = buildScene(h, settingsFor('standard', { style: 'layers' }));
   assert(ridged.ridgeSegments > 0 && ridged.lines.length === (n + ridged.ridgeSegments) * 6 * 8);
   const shaded = buildScene(h, settingsFor('detailed', { shades: 16 }));
   assert(shaded.bands > 8 && shaded.bands <= 16, `${shaded.bands} bands`);

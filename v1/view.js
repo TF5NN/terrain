@@ -42,6 +42,7 @@ export const SETTINGS = {
   ridges: { part: 2, choices: [false, true], about: 'lines along ridges in front of the skyline' },
   lineWidth: { part: 2, about: 'skyline width, CSS pixels' },
   ridgeWidth: { part: 2, about: 'ridge line width, CSS pixels' },
+  hazeKm: { part: 2, about: "for style 'shaded': the distance, in km, at which ground is halfway from the near colour to the far one" },
   ridgeFade: { part: 2, about: 'how much far ridge lines fade into the haze: 0 none (as black as the skyline), 1 fully' },
   palette: { part: 3, about: "'light', 'dark' or an object of colours (see PALETTES)" },
   pixelRatio: { part: 3, about: 'canvas pixels per CSS pixel; null follows the screen, at most 2' },
@@ -56,7 +57,7 @@ export const PALETTES = {
 
 const BASE = {
   rayStep: 0.5, closeDetail: true, farDetail: 'smooth', antennaMetres: 2,
-  style: 'layers', layers: [2000, 15000], shades: 32, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
+  style: 'shaded', layers: [2000, 15000], shades: 32, hazeKm: 5, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
   palette: 'light', pixelRatio: null,
 };
 
@@ -67,7 +68,7 @@ const BASE = {
 export const PRESETS = {
   quick: { ...BASE, farDetail: 'standard', style: 'cardboard', skyline: false, ridges: false },
   standard: { ...BASE },
-  detailed: { ...BASE, rayStep: 0.25, farDetail: 'fine', style: 'shaded' },
+  detailed: { ...BASE, rayStep: 0.25, farDetail: 'fine', shades: 63 },
 };
 
 /** Full settings: a preset with any of its settings changed. */
@@ -132,7 +133,9 @@ const FLOATS_LINE = 8; // az A, el A, az B, el B, end, side, shade, width
 const TALL = 3; // degrees: taller pieces of ground are cut up, so they follow the projection's curve
 
 /** How far along from near to far a distance is, 0 to 1, on a log scale. */
-const shadeOf = (metres, nearest) => Math.max(0, Math.min(1, Math.log(metres / nearest) / Math.log(100000 / nearest)));
+// How far along from the near colour to the far one ground at a distance is, 0 to 1: halfway at
+// `haze` metres, a quarter of the way at a third of that, three quarters at three times it.
+const shadeOf = (metres, haze) => metres / (metres + haze);
 
 /**
  * The shapes to draw, in degrees: bands of ground, each between two edges, and lines.
@@ -145,6 +148,7 @@ export function buildScene(horizon, settings) {
   const started = performance.now();
   const s = { ...BASE, ...settings };
   const count = horizon.angles.length, step = horizon.stepDegrees, nearest = horizon.nearestMetres ?? 100;
+  const haze = Math.max(0.05, s.hazeKm) * 1000;
   const depth = horizon.depth, D = depth?.distances ?? DEPTH_DISTANCES, N = D.length;
   const edge = (k, a) => (k >= N - 1 || !depth ? horizon.angles[a] : depth.edges[k * count + a]);
   const style = depth ? s.style : 'cardboard';
@@ -161,7 +165,7 @@ export function buildScene(horizon, settings) {
     bands = [];
     for (let j = 1; j <= n; j++) {
       const k = first + Math.round(((N - 1 - first) * j) / n), below = j === 1 ? first : bands[bands.length - 1].k;
-      if (!bands.length || k > bands[bands.length - 1].k) bands.push({ k, near: shadeOf(D[below], nearest), far: shadeOf(D[k], nearest) });
+      if (!bands.length || k > bands[bands.length - 1].k) bands.push({ k, near: shadeOf(D[below], haze), far: shadeOf(D[k], haze) });
     }
     bands[0].near = 0;
   }
@@ -201,13 +205,13 @@ export function buildScene(horizon, settings) {
     for (const [end, side] of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) lines.push(azA, elA, azB, elB, end, side, shade, width);
   };
   let ridgeCount = 0;
-  if (s.ridges && depth) ridgeCount = ridges(depth.edges, horizon.angles, count, step, D, nearest, s.ridgeWidth, s.ridgeFade, segment);
+  if (s.ridges && depth) ridgeCount = ridges(depth.edges, horizon.angles, count, step, D, haze, s.ridgeWidth, s.ridgeFade, segment);
   if (s.skyline) for (let a = 0; a < count; a++) segment(a * step, horizon.angles[a], (a + 1) * step, horizon.angles[(a + 1) % count], 0, s.lineWidth);
 
   return {
     style, settings: s, horizon,
     ground: Float32Array.from(ground), lines: Float32Array.from(lines),
-    bands: bands.length, edges: bands.map((b) => b.k), ridgeSegments: ridgeCount,
+    bands: bands.length, edges: bands.map((b) => b.k), shades: bands.map((b) => b.far), ridgeSegments: ridgeCount,
     triangles: ground.length / FLOATS_GROUND / 3 + lines.length / FLOATS_LINE / 3,
     bytes: (ground.length + lines.length) * 4, buildMs: performance.now() - started,
   };
@@ -224,7 +228,7 @@ const closest = (D, metres) => {
  * it, for at least half as far again. Joined to the same on the next ray when they line up, and
  * kept only where a ridge runs on for SHORTEST degrees or more: shorter bits are mostly noise.
  */
-function ridges(E, angles, count, step, D, nearest, width, fade, segment) {
+function ridges(E, angles, count, step, D, haze, width, fade, segment) {
   const N = D.length, RUN = 3, FLAT = 0.03, BELOW_SKYLINE = 0.1, JOIN = 0.6, SHORTEST = 2;
   const at = (k, a) => E[k * count + a];
   const crests = Array.from({ length: count }, () => []);
@@ -262,7 +266,7 @@ function ridges(E, angles, count, step, D, nearest, width, fade, segment) {
       seen[a][i] = true;
       if (draw) {
         drawn[a][i] = true;
-        segment(a * step, at(crests[a][i], a), (a + 1) * step, at(crests[b][j], b), fade * shadeOf(D[crests[a][i]], nearest), width);
+        segment(a * step, at(crests[a][i], a), (a + 1) * step, at(crests[b][j], b), fade * shadeOf(D[crests[a][i]], haze), width);
         n++;
       }
       length++; a = b; i = j;
@@ -454,7 +458,7 @@ export function createView(canvas, options = {}) {
       ctx.moveTo(c[0][0], c[0][1]); for (let i = 1; i < 4; i++) ctx.lineTo(c[i][0], c[i][1]); ctx.closePath();
     };
     for (let j = edgesK.length - 1; j >= 0; j--) {
-      ctx.fillStyle = colour(edgesK.length > 1 ? j / (edgesK.length - 1) : 0);
+      ctx.fillStyle = colour(cardboard ? 0 : scene.shades[scene.edges.indexOf(edgesK[j])] ?? 0);
       ctx.beginPath();
       const top = (az) => Math.max(-8, edgeAt(edgesK[j], az));
       for (let az = camera.yaw - span; az < camera.yaw + span; az += every) piece(az, every, top, -10);
