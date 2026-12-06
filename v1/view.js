@@ -43,6 +43,7 @@ export const SETTINGS = {
   lineWidth: { part: 2, about: 'skyline width, CSS pixels' },
   ridgeWidth: { part: 2, about: 'ridge line width, CSS pixels' },
   sea: { part: 2, choices: [false, true], about: "for styles 'layers' and 'shaded': water (sea, lakes, rivers) in its own colour" },
+  ice: { part: 2, choices: [false, true], about: "for styles 'layers' and 'shaded': glaciers in their own colour, fading only half as much" },
   hazeKm: { part: 2, about: "for style 'shaded': the distance, in km, at which ground is halfway from the near colour to the far one" },
   ridgeFade: { part: 2, about: 'how much far ridge lines fade into the haze: 0 none (as black as the skyline), 1 fully' },
   palette: { part: 3, about: "'light', 'dark' or an object of colours (see PALETTES)" },
@@ -50,15 +51,15 @@ export const SETTINGS = {
 };
 
 /** Colours. near and far are the ground's nearest and farthest shades; sea is near water (sea,
- * lakes, rivers), which fades to far like the ground; ground is the cardboard; line is the skyline and the ridges. */
+ * lakes, rivers), which fades to far like the ground; ice is a near glacier, which fades half as much; ground is the cardboard; line is the skyline and the ridges. */
 export const PALETTES = {
-  light: { ground: '#6b7a5a', near: '#3b4732', far: '#a9b9c6', sea: '#35566f', line: '#1d2419' },
-  dark: { ground: '#2c3427', near: '#1a2016', far: '#55636e', sea: '#172836', line: '#c9d3c2' },
+  light: { ground: '#6b7a5a', near: '#3b4732', far: '#a9b9c6', sea: '#35566f', ice: '#f2f5f7', line: '#1d2419' },
+  dark: { ground: '#2c3427', near: '#1a2016', far: '#55636e', sea: '#172836', ice: '#8e9aa3', line: '#c9d3c2' },
 };
 
 const BASE = {
   rayStep: 0.5, closeDetail: true, farDetail: 'smooth', antennaMetres: 2,
-  style: 'shaded', layers: [2000, 15000], shades: 32, sea: false, hazeKm: 5, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
+  style: 'shaded', layers: [2000, 15000], shades: 32, sea: false, ice: false, hazeKm: 5, skyline: true, ridges: true, lineWidth: 1, ridgeWidth: 1, ridgeFade: 0,
   palette: 'light', pixelRatio: null,
 };
 
@@ -129,7 +130,7 @@ export function unproject(camera, f, px, py) {
 
 // ---- The scene ----
 
-const FLOATS_GROUND = 6; // az, el, shade, sea, centre az, centre el
+const FLOATS_GROUND = 7; // az, el, shade, sea, ice, centre az, centre el
 const FLOATS_LINE = 8; // az A, el A, az B, el B, end, side, shade, width
 const TALL = 3; // degrees: taller pieces of ground are cut up, so they follow the projection's curve
 
@@ -153,15 +154,21 @@ export function buildScene(horizon, settings) {
   const depth = horizon.depth, D = depth?.distances ?? DEPTH_DISTANCES, N = D.length;
   const edge = (k, a) => (k >= N - 1 || !depth ? horizon.angles[a] : depth.edges[k * count + a]);
   const style = depth ? s.style : 'cardboard';
-  // How much of the ground seen in steps (from, to] of ray a is sea, 0 to 1, by the degrees it fills.
-  const wet = s.sea && style !== 'cardboard' && depth?.sea ? (from, to, a) => {
-    let all = 0, sea = 0;
+  // How much of the ground seen in steps (from, to] of ray a is water and glacier, each 0 to 1, by
+  // the degrees it fills.
+  const water = s.sea && style !== 'cardboard' && depth?.sea, ice = s.ice && style !== 'cardboard' && depth?.ice;
+  const kinds = (from, to, a) => {
+    if (!water && !ice) return [0, 0];
+    let all = 0, wet = 0, icy = 0;
     for (let k = from + 1; k <= to; k++) {
       const gain = edge(k, a) - (k > 0 ? edge(k - 1, a) : -90);
-      if (gain > 0) { all += gain; sea += (gain * depth.sea[k * count + a]) / 255; }
+      if (!(gain > 0)) continue;
+      all += gain;
+      if (water) wet += (gain * depth.sea[k * count + a]) / 255;
+      if (ice) icy += (gain * depth.ice[k * count + a]) / 255;
     }
-    return all > 0 ? sea / all : 0;
-  } : () => 0;
+    return all > 0 ? [wet / all, icy / all] : [0, 0];
+  };
 
   // Which edges bound the bands, nearest first; the last is always the skyline. Each band has
   // the shade of its near and far edge, 0 near to 1 far.
@@ -183,7 +190,7 @@ export function buildScene(horizon, settings) {
   // Ground: between ray a and a+1, each band runs from the band below's edge up to its own. Where
   // both are equal no ground of that band shows, and nothing is drawn.
   const ground = [];
-  const quad = (az0, az1, b0, t0, b1, t1, sb, st, w0, w1) => {
+  const quad = (az0, az1, b0, t0, b1, t1, sb, st, w0, w1) => { // w: [water, ice] on each ray
     const rows = Math.max(1, Math.ceil(Math.max(t0 - b0, t1 - b1) / TALL));
     const cAz = (az0 + az1) / 2;
     for (let r = 0; r < rows; r++) {
@@ -196,17 +203,28 @@ export function buildScene(horizon, settings) {
       // the viewer. A shared centre for a tall column would let the piece right behind through,
       // and the projection stretches that one across the whole screen.
       const cEl = (p[0][1] + p[1][1] + p[2][1] + p[3][1]) / 4;
-      for (const i of [0, 1, 2, 0, 2, 3]) ground.push(p[i][0], p[i][1], p[i][2], p[i][3], cAz, cEl);
+      for (const i of [0, 1, 2, 0, 2, 3]) ground.push(p[i][0], p[i][1], p[i][2], p[i][3][0], p[i][3][1], cAz, cEl);
     }
   };
+  // Water and ice for every band and ray, then each ray's evened out with its neighbours' (1-2-1):
+  // taken one ray at a time, they flicker from ray to ray where a band only grazes a shore or a
+  // glacier's edge, and the ground shows stripes.
+  const share = bands.map((band, j) => {
+    const below = j === 0 ? -1 : bands[j - 1].k, raw = Array.from({ length: count }, (_, a) => kinds(below, band.k, a));
+    if (!water && !ice) return raw;
+    return raw.map((w, a) => {
+      const l = raw[(a + count - 1) % count], r = raw[(a + 1) % count];
+      return [(l[0] + 2 * w[0] + r[0]) / 4, (l[1] + 2 * w[1] + r[1]) / 4];
+    });
+  });
   for (let a = 0; a < count; a++) {
     const b = (a + 1) % count, az0 = a * step, az1 = (a + 1) * step;
-    let lo0 = -90, lo1 = -90, below = -1;
-    for (const band of bands) {
+    let lo0 = -90, lo1 = -90;
+    bands.forEach((band, j) => {
       const hi0 = Math.max(lo0, edge(band.k, a)), hi1 = Math.max(lo1, edge(band.k, b));
-      if (hi0 > lo0 + 1e-4 || hi1 > lo1 + 1e-4) quad(az0, az1, lo0, hi0, lo1, hi1, band.near, band.far, wet(below, band.k, a), wet(below, band.k, b));
-      lo0 = hi0; lo1 = hi1; below = band.k;
-    }
+      if (hi0 > lo0 + 1e-4 || hi1 > lo1 + 1e-4) quad(az0, az1, lo0, hi0, lo1, hi1, band.near, band.far, share[j][a], share[j][b]);
+      lo0 = hi0; lo1 = hi1;
+    });
   }
 
   // Lines: each segment is two triangles, widened on the screen (see the line shader).
@@ -320,16 +338,19 @@ const vec4 GONE = vec4(0.0, 0.0, -2.0, 1.0); // outside the clip volume: the who
 // Every corner of a piece carries the piece's centre; a piece whose centre is far behind the viewer
 // is dropped whole, so that nothing stretches across the screen from behind.
 const GROUND_VS = `precision highp float;${PROJECT_GLSL}
-attribute vec2 aPos; attribute float aShade; attribute float aSea; attribute vec2 aCentre;
-varying float vShade; varying float vSea;
+attribute vec2 aPos; attribute float aShade; attribute float aSea; attribute float aIce; attribute vec2 aCentre;
+varying float vShade; varying float vSea; varying float vIce;
 void main() {
-  vShade = aShade; vSea = aSea;
+  vShade = aShade; vSea = aSea; vIce = aIce;
   if (dir(aCentre).z < -0.8) { gl_Position = GONE; return; }
   gl_Position = vec4(proj(dir(aPos)) / (uSize * 0.5), 0.0, 1.0);
 }`;
 const GROUND_FS = `precision mediump float;
-uniform vec3 uNear, uFar, uSea; varying float vShade; varying float vSea;
-void main() { gl_FragColor = vec4(mix(mix(uNear, uSea, vSea), uFar, vShade), 1.0); }`;
+uniform vec3 uNear, uFar, uSea, uIce; varying float vShade; varying float vSea; varying float vIce;
+void main() {
+  vec3 near = uNear * max(0.0, 1.0 - vSea - vIce) + uSea * vSea + uIce * vIce;
+  gl_FragColor = vec4(mix(near, uFar, vShade * (1.0 - 0.5 * vIce)), 1.0); // glaciers stay bright further out
+}`;
 const LINE_VS = `precision highp float;${PROJECT_GLSL}
 attribute vec4 aSeg; attribute vec4 aInfo; // end, side, shade, width
 varying float vShade;
@@ -426,11 +447,12 @@ export function createView(canvas, options = {}) {
     gl.uniform3fv(g.un('uNear'), colourOf(cardboard ? pal.ground : pal.near));
     gl.uniform3fv(g.un('uFar'), colourOf(cardboard ? pal.ground : pal.far));
     gl.uniform3fv(g.un('uSea'), colourOf(pal.sea ?? PALETTES.light.sea));
+    gl.uniform3fv(g.un('uIce'), colourOf(pal.ice ?? PALETTES.light.ice));
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.ground);
     const a1 = attrib(g, 'aPos', 2, FLOATS_GROUND, 0), a2 = attrib(g, 'aShade', 1, FLOATS_GROUND, 2);
-    const a3 = attrib(g, 'aSea', 1, FLOATS_GROUND, 3), a4 = attrib(g, 'aCentre', 2, FLOATS_GROUND, 4);
+    const a3 = attrib(g, 'aSea', 1, FLOATS_GROUND, 3), a4 = attrib(g, 'aIce', 1, FLOATS_GROUND, 4), a5 = attrib(g, 'aCentre', 2, FLOATS_GROUND, 5);
     gl.drawArrays(gl.TRIANGLES, 0, counts.ground);
-    gl.disableVertexAttribArray(a1); gl.disableVertexAttribArray(a2); gl.disableVertexAttribArray(a3); gl.disableVertexAttribArray(a4);
+    gl.disableVertexAttribArray(a1); gl.disableVertexAttribArray(a2); gl.disableVertexAttribArray(a3); gl.disableVertexAttribArray(a4); gl.disableVertexAttribArray(a5);
     if (counts.lines) {
       const l = programs.lines;
       common(l);

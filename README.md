@@ -34,7 +34,7 @@ if (await terrain.covers(64.1293, -21.919)) {
   `horizon.closeDetail` and `horizon.nearestMetres` say what was done.
 - `covers()` is true on land in Iceland and false everywhere else.
 - `waterAt(lat, lon)` says what is at a point from the water map (below):
-  `'land'`, `'sea'`, `'lake'` or `'river'`. Glaciers count as land.
+  `'land'`, `'sea'`, `'lake'`, `'river'` or `'glacier'`.
 - It runs in browsers and in Node 20 or newer. Tiles are remembered, so a
   second horizon nearby is quick.
 
@@ -154,8 +154,8 @@ The work is in three parts, so that turning the view never stutters:
 **Settings** (`SETTINGS` in `view.js` lists them all, with what each redoes):
 `style` (`cardboard`, `layers`, `shaded`), `layers` (where one cut-out ends and
 the next begins, default 2 km and 15 km), `shades` (steps of distance for
-`shaded`), `hazeKm` (how quickly the shading fades), `sea` (water in its own
-colour, below), `skyline` and `ridges` (lines, on or off, and their widths; `ridgeFade` lets far
+`shaded`), `hazeKm` (how quickly the shading fades), `sea` and `ice` (water
+and glaciers in their own colours, below), `skyline` and `ridges` (lines, on or off, and their widths; `ridgeFade` lets far
 ridges fade into the haze),
 `rayStep`, `farDetail`, `closeDetail`, `antennaMetres`, `palette` (`light`,
 `dark` or your own colours) and `pixelRatio` (canvas pixels per CSS pixel;
@@ -181,9 +181,12 @@ stay dark and only far mountains go pale.
 palette's `sea` colour, fading into the haze like the land, in the `layers`
 and `shaded` styles. Water is sea, fjords, lakes and rivers, from the water map
 below; a headland or an island then stands out against it, where in the haze
-alone it would melt into the land behind. Each ray says how much of each step
-of distance is water, so a shore is soft rather than sharp. The 2D fallback
-does not draw water yet.
+alone it would melt into the land behind. `ice: true` does the same for
+glaciers in the palette's `ice` colour (near white; a muted grey in `dark`),
+which fades only half as much, as a glacier stays bright far off. Each ray says
+how much of each step of distance is water and ice, evened out with the rays
+beside it, so a shore or a glacier's edge is soft rather than sharp. The 2D
+fallback draws neither yet.
 
 On a mid-range Android phone the `standard` preset drew a frame in about
 0.6 ms, and the lab's spin test (one full turn in four seconds) ran at the
@@ -227,22 +230,24 @@ last of them is the skyline itself. Everything `view.js` draws comes from it.
 It costs no download and no noticeable time, and is about 180 KB of numbers
 at 0.5° rays.
 
-With it comes `depth.sea` (one byte for each of the same steps and rays): how
-much of the ground that comes into view in that step is water, 0 to 255, by
-the degrees it fills. Water comes from the water map, which the horizon then
+With it come `depth.sea` and `depth.ice` (one byte for each of the same steps
+and rays): how much of the ground that comes into view in that step is water,
+and how much is glacier, 0 to 255, by the degrees it fills. Water comes from the water map, which the horizon then
 reads alongside the heights: about twice the requests (roughly 40) and
 150 KB more, the same time. Layers without a water map fall back to ground
 at sea level, which finds open sea but not fjords (ArcticDEM reads their water
-as a few metres) or lakes.
+as a few metres), lakes or glaciers.
 
 ### The water map
 
-Sea, lakes and rivers from IS 50V, the national 1:50 000 map
+Sea, lakes, rivers and glaciers from IS 50V, the national 1:50 000 map
 (Náttúrufræðistofnun, which took over from Landmælingar Íslands), on the same
 grid as the height layers: 40 m cells where `near` is used, 100 m where `fine`
 is, 250 m beyond. Each cell holds what is at its centre: land, sea, lake or
-river. Glaciers are land. IS 50V's water is drawn from satellite images to
-about 10 m. About 1.3 MB in all; a horizon reads 100–250 KB of it.
+river or glacier (nunataks and moraines IS 50V leaves out of a glacier are
+land; a lake at a glacier's edge is water). IS 50V's water and ice are drawn
+from satellite images to about 10 m. About 1.5 MB in all; a horizon reads
+100–250 KB of it.
 
 ## The idea
 
@@ -370,7 +375,7 @@ folder, so `v1/` stays as it is.
 - `water/` is the water map, described by `manifest.water`.
   `water/near/<row>_<col>.bin.gz` (40 m cells) and `water/fine/<row>_<col>.bin.gz`
   (100 m) are tiled as `near` and `fine`, 8-bit: 0 land, 1 sea, 2 lake,
-  3 river. `water/near-tiles.bin.gz` and `water/fine-tiles.bin.gz` hold one
+  3 river, 4 glacier. `water/near-tiles.bin.gz` and `water/fine-tiles.bin.gz` hold one
   byte a tile: its value where the whole tile is one kind, 255 where the tile
   is stored. `water/medium.bin.gz` is the whole region at 250 m. Encoded as the
   height layers.
@@ -390,7 +395,7 @@ python3 tools/make_reference.py /path/to/the/tifs     # reference horizons for t
 python3 tools/make_detail_reference.py /path/to/the/tifs   # reference heights for the detail layer's test
 python3 tools/make_close_reference.py /path/to/the/tifs    # true horizons from the 2 m data (needs a connection)
 python3 tools/make_sight_reference.py /path/to/the/tifs   # reference lines of sight for the tests
-python3 tools/build_water.py /path/to/a/folder        # the water map: fetches IS 50V (about 130 MB) if not there
+python3 tools/build_water.py /path/to/a/folder        # the water map: fetches IS 50V (about 150 MB) if not there
 npm test
 node tools/check_view.cjs                            # the drawing, in a browser (needs playwright)
 ```
@@ -416,7 +421,7 @@ https://doi.org/10.7910/DVN/3VDC4W, Harvard Dataverse, V1.
 The water map is made from "IS 50V Strandlína" and "IS 50V Vatnafar" by
 [Náttúrufræðistofnun](https://www.natt.is), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (release of
-23 November 2026; glaciers left out, turned into cells).
+23 November 2026, turned into cells).
 
 The code and this arrangement of the data are by Gunnar B. Guðlaugsson
 (TF5NN), licensed CC BY 4.0; see [`LICENSE`](LICENSE). The underlying

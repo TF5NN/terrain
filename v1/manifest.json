@@ -87,10 +87,11 @@
    "0": "land",
    "1": "sea",
    "2": "lake",
-   "3": "river"
+   "3": "river",
+   "4": "glacier"
   },
   "taken": "at the centre of each cell",
-  "source": "IS 50V strandlína and vatnafar (glaciers left out), Náttúrufræðistofnun, CC BY 4.0",
+  "source": "IS 50V strandlína and vatnafar, Náttúrufræðistofnun, CC BY 4.0",
   "version": "IS 50V, útgáfa 23.11.2026",
   "layers": {
    "near": {
@@ -99,8 +100,8 @@
     "tileCols": 150,
     "tileRows": 125,
     "tiles": "water/near-tiles.bin.gz",
-    "tileCount": 5107,
-    "totalBytes": 977671
+    "tileCount": 5444,
+    "totalBytes": 1067625
    },
    "fine": {
     "cellMetres": 100,
@@ -108,15 +109,15 @@
     "tileCols": 60,
     "tileRows": 50,
     "tiles": "water/fine-tiles.bin.gz",
-    "tileCount": 1151,
-    "totalBytes": 276748
+    "tileCount": 1190,
+    "totalBytes": 305380
    },
    "medium": {
     "cellMetres": 250,
     "cols": 2400,
     "rows": 2000,
     "file": "water/medium.bin.gz",
-    "totalBytes": 77414
+    "totalBytes": 88090
    }
   }
  }

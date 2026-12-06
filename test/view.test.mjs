@@ -115,7 +115,7 @@ test('scenes: the right bands, the skyline on top, nothing missing', async () =>
     assert(!s.ground.some(Number.isNaN) && !s.lines.some(Number.isNaN), 'no NaN');
     // The top of the ground on each ray is the skyline, whatever the style.
     const top = new Float32Array(n).fill(-90);
-    for (let i = 0; i < s.ground.length; i += 6) { // az, el, shade, sea, centre az, centre el
+    for (let i = 0; i < s.ground.length; i += 7) { // az, el, shade, sea, ice, centre az, centre el
       const ray = Math.round(s.ground[i] / h.stepDegrees) % n;
       top[ray] = Math.max(top[ray], s.ground[i + 1]);
     }
@@ -123,23 +123,24 @@ test('scenes: the right bands, the skyline on top, nothing missing', async () =>
   }
 });
 
-test('the water map: sea, fjords, lakes and rivers where they are, glaciers as land', async () => {
+test('the water map: sea, fjords, lakes and glaciers where they are', async () => {
   assert(terrain.hasWater);
   const at = { // known places
-    land: [[63.4407, -19.00788, 'Hatta above Vík'], [64.163, -21.857, 'Viðey'], [64.40, -16.80, 'Vatnajökull, ice']],
+    land: [[63.4407, -19.00788, 'Hatta above Vík'], [64.163, -21.857, 'Viðey']],
+    glacier: [[64.40, -16.80, 'Vatnajökull'], [63.63, -19.10, 'Mýrdalsjökull'], [64.80, -23.78, 'Snæfellsjökull']],
     sea: [[63.375, -19.0, 'off Vík'], [64.36, -21.65, 'Hvalfjörður'], [64.19, -21.80, 'Kollafjörður'], [62.9, -20, 'far out']],
     lake: [[64.18, -21.15, 'Þingvallavatn'], [64.05, -16.20, 'Jökulsárlón'], [65.60, -17.00, 'Mývatn'], [64.1435, -21.9415, 'Tjörnin']],
   };
   for (const [kind, places] of Object.entries(at)) for (const [lat, lon, name] of places) assert.equal(await terrain.waterAt(lat, lon), kind, name);
 });
 
-// Share of rays from..to degrees that see water within 30 km.
-const waterShare = (h, from, to) => {
+// Share of rays from..to degrees that see water (or, given depth.ice, glacier) within 30 km.
+const waterShare = (h, from, to, kind = h.depth.sea) => {
   const n = h.angles.length, last = DEPTH_DISTANCES.findIndex((d) => d > 30000);
   let wet = 0, rays = 0;
   for (let b = from; b <= to; b += h.stepDegrees, rays++) {
     const a = Math.round(b / h.stepDegrees) % n;
-    for (let k = 0; k < last; k++) if (h.depth.sea[k * n + a] > 200) { wet++; break; }
+    for (let k = 0; k < last; k++) if (kind[k * n + a] > 200) { wet++; break; }
   }
   return wet / rays;
 };
@@ -149,16 +150,23 @@ test('water in depth: the sea from Hatta, Þingvallavatn from Þingvellir; drawn
   assert.equal(vik.depth.sea.length, vik.depth.edges.length);
   assert(waterShare(vik, 150, 250) > 0.95, 'the sea to the south');
   assert(waterShare(vik, 330, 390) < 0.05, 'the land and ice to the north');
+  assert(waterShare(vik, 340, 380, vik.depth.ice) > 0.8, 'Mýrdalsjökull to the north');
+  assert(waterShare(vik, 150, 250, vik.depth.ice) === 0, 'no ice on the sea');
   const thing = await terrain.horizon({ lat: 64.2559, lon: -21.1295, closeDetail: true, depth: true });
   assert(waterShare(thing, 170, 210) > 0.8, 'the lake to the south');
   const SEA = 3;
   const off = buildScene(vik, settingsFor('standard', { sea: false }));
-  assert(off.ground.every((v, i) => i % 6 !== SEA || v === 0));
+  assert(off.ground.every((v, i) => i % 7 !== SEA || v === 0));
   const on = buildScene(vik, settingsFor('standard', { sea: true }));
-  assert(on.ground.some((v, i) => i % 6 === SEA && v > 0.9));
-  assert(on.ground.every((v, i) => i % 6 !== SEA || (v >= 0 && v <= 1)));
-  const cardboard = buildScene(vik, settingsFor('quick', { sea: true }));
-  assert(cardboard.ground.every((v, i) => i % 6 !== SEA || v === 0), 'a cut-out stays one colour');
+  assert(on.ground.some((v, i) => i % 7 === SEA && v > 0.9));
+  assert(on.ground.every((v, i) => i % 7 !== SEA || (v >= 0 && v <= 1)));
+  const ICE = 4;
+  assert(on.ground.every((v, i) => i % 7 !== ICE || v === 0), 'glaciers only when asked');
+  const both = buildScene(vik, settingsFor('standard', { sea: true, ice: true }));
+  assert(both.ground.some((v, i) => i % 7 === ICE && v > 0.9));
+  for (let i = 0; i < both.ground.length; i += 7) assert(both.ground[i + SEA] + both.ground[i + ICE] <= 1.0001);
+  const cardboard = buildScene(vik, settingsFor('quick', { sea: true, ice: true }));
+  assert(cardboard.ground.every((v, i) => (i % 7 !== SEA && i % 7 !== ICE) || v === 0), 'a cut-out stays one colour');
 });
 
 test('layers without a water map: open sea from its height, lakes not', async () => {

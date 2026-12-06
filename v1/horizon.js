@@ -97,7 +97,8 @@ const DEPTH_STEPS = 64;
 // stores open sea as 0 and land rounded up to at least one height step.
 const SEA_LEVEL = 0.5;
 // The water map's values (see tools/build_water.py), and which height layer reads which water layer.
-const LAND = 0, SEA = 1, STORED = 255;
+const LAND = 0, SEA = 1, GLACIER = 4, STORED = 255;
+const KINDS = ['land', 'sea', 'lake', 'river', 'glacier'];
 const WATER_LAYER = { detail: 'near', near: 'near', fine: 'fine', medium: 'medium' };
 /** The distances, in metres, that a horizon's depth.edges are given for. */
 export const DEPTH_DISTANCES = Float32Array.from({ length: DEPTH_STEPS }, (_, k) => 10 * 10 ** ((4 * k) / (DEPTH_STEPS - 1)));
@@ -309,7 +310,8 @@ export async function openTerrain(baseUrl, options = {}) {
    *   view.js draws the ground in front of the skyline from. With it comes depth.sea: for each of
    *   those steps, how much of the ground that comes into view in it (from the distance before up
    *   to this one, measured in degrees of the view) is water, 0 to 255: sea, lakes and rivers from
-   *   the water map (manifest.water), or, in layers without one, ground at sea level.
+   *   the water map (manifest.water), or, in layers without one, ground at sea level. And depth.ice,
+   *   the same for glaciers (all 0 without a water map).
    * @returns angles[i] is the terrain's elevation angle, in degrees, on true bearing i * stepDegrees
    */
   async function horizon({ lat, lon, antennaMetres = 2, stepDegrees = 0.5, closeDetail = false, farDetail = 'standard', depth = false }) {
@@ -338,12 +340,14 @@ export async function openTerrain(baseUrl, options = {}) {
     const passed = depth ? new Uint8Array(count) : null; // how many of DEPTH_DISTANCES each ray is past
     // How many degrees of newly seen ground each ray has met since the last of DEPTH_DISTANCES, and
     // how many of them were water: from the water map where there is one, else ground at sea level.
-    const sea = depth ? new Uint8Array(DEPTH_STEPS * count) : null;
+    const sea = depth ? new Uint8Array(DEPTH_STEPS * count) : null, ice = depth ? new Uint8Array(DEPTH_STEPS * count) : null;
     const seen = depth ? new Float32Array(count) : null, wet = depth ? new Float32Array(count) : null;
+    const icy = depth ? new Float32Array(count) : null;
     const note = (a) => {
       sea[passed[a] * count + a] = seen[a] > 0 ? Math.round((255 * wet[a]) / seen[a]) : 0;
+      ice[passed[a] * count + a] = seen[a] > 0 ? Math.round((255 * icy[a]) / seen[a]) : 0;
       edges[passed[a]++ * count + a] = angles[a];
-      seen[a] = 0; wet[a] = 0;
+      seen[a] = 0; wet[a] = 0; icy[a] = 0;
     };
     const knots = Math.round(ZONES[ZONES.length - 1].to / KNOT) + 1;
     // Exact grid positions along every ray, every 5 km.
@@ -387,7 +391,11 @@ export async function openTerrain(baseUrl, options = {}) {
             const rise = h - eye - (d * d) / (2 * REFRACTION_K * EARTH_RADIUS);
             const angle = Math.atan2(rise, d) / DEG;
             if (angle > angles[a]) {
-              if (edges) { const gain = angle - angles[a]; seen[a] += gain; if (kinds ? kinds[i] !== LAND : h < SEA_LEVEL) wet[a] += gain; }
+              if (edges) {
+                const gain = angle - angles[a], kind = kinds ? kinds[i] : h < SEA_LEVEL ? SEA : LAND;
+                seen[a] += gain;
+                if (kind === GLACIER) icy[a] += gain; else if (kind !== LAND) wet[a] += gain;
+              }
               angles[a] = angle;
             }
           }
@@ -398,7 +406,7 @@ export async function openTerrain(baseUrl, options = {}) {
     return {
       angles, stepDegrees, groundMetres: ground, eyeMetres: eye,
       closeDetail: !Number.isNaN(own), nearestMetres: Number.isNaN(own) ? NEAREST : CLOSE_NEAREST, farDetail,
-      ...(edges && { depth: { distances: DEPTH_DISTANCES, edges, sea } }),
+      ...(edges && { depth: { distances: DEPTH_DISTANCES, edges, sea, ice } }),
       bytesFetched: stats.bytes - before.bytes, requests: stats.requests - before.requests,
     };
   }
@@ -590,13 +598,13 @@ export async function openTerrain(baseUrl, options = {}) {
   }
 
   /**
-   * What is at a point, from the water map's 40 m layer: 'land', 'sea', 'lake' or 'river'
-   * (glaciers count as land). null where the layers have no water map.
+   * What is at a point, from the water map's 40 m layer: 'land', 'sea', 'lake', 'river' or
+   * 'glacier'. null where the layers have no water map.
    */
   async function waterAt(lat, lon) {
     if (!W) return null;
     const { x, y } = toGrid(lat, lon);
-    return ['land', 'sea', 'lake', 'river'][(await water('near', [x], [y]))[0]] ?? null;
+    return KINDS[(await water('near', [x], [y]))[0]] ?? null;
   }
 
   return { manifest, covers, heightAt, waterAt, horizon, sight, profile, detail, hasDetail: !!layers.detail, hasWater: !!W, stats };

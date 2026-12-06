@@ -16,6 +16,7 @@ const SPOTS = [
   { name: 'Vífilsfell, steep slope', lat: 64.038, lon: -21.556, yaw: 120 },
   { name: 'Landmannalaugar', lat: 63.9905, lon: -19.0605, yaw: 200 },
   { name: 'Hatta above Vík (sea)', lat: 63.4407, lon: -19.00788, yaw: 210 },
+  { name: 'Hvalfjörður hillside (fjord)', lat: 64.405, lon: -21.47, yaw: 180 },
 ];
 const $ = (id) => document.getElementById(id);
 const stage = $('stage'), overlay = $('overlay'), readout = $('readout'), errorBox = $('error'), busy = $('busy');
@@ -282,6 +283,7 @@ function syncControls() {
   fields.find((f) => f.dataset.key === 'shades').closest('label').style.opacity = style === 'shaded' ? 1 : 0.45;
   fields.find((f) => f.dataset.key === 'hazeKm').closest('label').style.opacity = style === 'shaded' ? 1 : 0.45;
   fields.find((f) => f.dataset.key === 'sea').closest('label').style.opacity = style === 'cardboard' ? 0.45 : 1;
+  fields.find((f) => f.dataset.key === 'ice').closest('label').style.opacity = style === 'cardboard' ? 0.45 : 1;
 }
 for (const el of fields) {
   el.addEventListener('change', () => {

@@ -9,12 +9,12 @@ from Náttúrufræðistofnun's map service if they are not there yet (about 130 
 
   strandlina.json   IS_50V:strandlina_flakar   land: the mainland and islands (107), skerries (606)
   vatnafar.json     IS_50V:vatnafar_flakar     lakes (701 with yfirbordsvatn 3), rivers (701 with
-                                               yfirbordsvatn 1), islands in them (606); glaciers
-                                               (yfirbordsvatn 4) are left out: they are land here
+                                               yfirbordsvatn 1), glaciers (701 with yfirbordsvatn 4),
+                                               islands and nunataks in them (606)
 
-Every cell gets one of four values, taken at the cell's centre:
+Every cell gets one of five values, taken at the cell's centre:
 
-  0 land   1 sea   2 lake   3 river
+  0 land   1 sea   2 lake   3 river   4 glacier
 
 What it writes (on the ArcticDEM map grid, EPSG:3413, row 0 = south, as the height layers):
 
@@ -35,9 +35,10 @@ OUT = os.path.join(HERE, '..', 'v1')
 WFS = 'https://gis.natt.is/geoserver/wfs?service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json&'
 SOURCES = {
     'strandlina.json': dict(typeNames='IS_50V:strandlina_flakar', propertyName='fitjuflokkur,gagnasafn,geom'),
-    'vatnafar.json': dict(typeNames='IS_50V:vatnafar_flakar', propertyName='fitjuflokkur,yfirbordsvatn,geom', CQL_FILTER='yfirbordsvatn<>4'),
+    'vatnafar.json': dict(typeNames='IS_50V:vatnafar_flakar', propertyName='fitjuflokkur,yfirbordsvatn,geom'),
 }
-LAND, SEA, LAKE, RIVER, STORED = 0, 1, 2, 3, 255
+LAND, SEA, LAKE, RIVER, GLACIER, STORED = 0, 1, 2, 3, 4, 255
+NAMES = ['land', 'sea', 'lake', 'river', 'glacier']
 LAYERS = {'near': dict(cell=40, tile=100), 'fine': dict(cell=100, tile=100), 'medium': dict(cell=250)}
 
 # ---- ArcticDEM's grid, EPSG:3413: the same formulas as toGrid() in horizon.js ----
@@ -111,7 +112,7 @@ def rasterise(manifest, cell, groups):
                 np.bitwise_xor.at(flip, (r, c), 1)
         inside = (np.cumsum(flip[:, :cols], axis=1, dtype=np.uint8) & 1).astype(bool)
         grid[inside] = value
-        print(f'  {cell} m: {["land", "sea", "lake", "river"][value]} {int(inside.sum())} cells', flush=True)
+        print(f'  {cell} m: {NAMES[value]} {int(inside.sum())} cells', flush=True)
     return grid
 
 
@@ -126,15 +127,15 @@ def main(folder):
     manifest = json.load(open(os.path.join(OUT, 'manifest.json'), encoding='utf-8'))
     land = [r for _, r in polygons(os.path.join(folder, 'strandlina.json'), lambda p: LAND)]
     water = list(polygons(os.path.join(folder, 'vatnafar.json'),
-                          lambda p: LAND if p['fitjuflokkur'] == 606 else {1: RIVER, 3: LAKE}.get(p['yfirbordsvatn'])))
-    # Land on the sea, then rivers, then lakes over them, then the islands in lakes and rivers.
-    shapes = [(LAND, land), (RIVER, [r for v, r in water if v == RIVER]), (LAKE, [r for v, r in water if v == LAKE]),
-              (LAND, [r for v, r in water if v == LAND])]
+                          lambda p: LAND if p['fitjuflokkur'] == 606 else {1: RIVER, 3: LAKE, 4: GLACIER}.get(p['yfirbordsvatn'])))
+    # Land on the sea, then glaciers, rivers and lakes over it (a lake at a glacier's edge is water),
+    # then the islands in lakes and rivers and the nunataks in glaciers.
+    shapes = [(LAND, land)] + [(k, [r for v, r in water if v == k]) for k in (GLACIER, RIVER, LAKE, LAND)]
     out = os.path.join(OUT, 'water'); entry = {}
     os.makedirs(out, exist_ok=True)
     for name, L in LAYERS.items():
         grid = rasterise(manifest, L['cell'], shapes)
-        counts = {k: int((grid == v).sum()) for k, v in (('land', LAND), ('sea', SEA), ('lake', LAKE), ('river', RIVER))}
+        counts = {k: int((grid == v).sum()) for v, k in enumerate(NAMES)}
         if name == 'medium':
             data = pack(grid)
             with open(os.path.join(out, 'medium.bin.gz'), 'wb') as fh: fh.write(data)
@@ -158,8 +159,8 @@ def main(folder):
                            tileCount=stored, totalBytes=total)
         print(name, counts, f'{stored} tiles, {total / 1e6:.2f} MB', flush=True)
     manifest['water'] = dict(
-        values={'0': 'land', '1': 'sea', '2': 'lake', '3': 'river'}, taken='at the centre of each cell',
-        source='IS 50V strandlína and vatnafar (glaciers left out), Náttúrufræðistofnun, CC BY 4.0',
+        values={str(v): k for v, k in enumerate(NAMES)}, taken='at the centre of each cell',
+        source='IS 50V strandlína and vatnafar, Náttúrufræðistofnun, CC BY 4.0',
         version=json.load(open(os.path.join(folder, 'strandlina.json'), encoding='utf-8'))['features'][0]['properties'].get('gagnasafn'),
         layers=entry)
     with open(os.path.join(OUT, 'manifest.json'), 'w', encoding='utf-8') as fh: json.dump(manifest, fh, indent=1, ensure_ascii=False)
